@@ -2,6 +2,12 @@ export type PaymentMethod = 'pix' | 'moeda' | 'debito' | 'credito' | 'boleto';
 export type TransactionType = 'entrada' | 'saida';
 export type AppPage = 'lancamento' | 'lista' | 'relatorios';
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  mxDomain: string;
+}
+
 export interface PaymentMethodOption {
   value: PaymentMethod;
   label: string;
