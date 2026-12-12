@@ -1,24 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { LogOut } from 'lucide-react';
-import { AuthScreen } from './components/AuthScreen';
 import { BrandLogo } from './components/BrandLogo';
 import { DateListPage } from './components/DateListPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaunchPage } from './components/LaunchPage';
+import { LoginScreen } from './components/LoginScreen';
 import { ReportsPage } from './components/ReportsPage';
+import { signOutGoogle, subscribeToAuthState } from './firebase';
 import {
-  ApiError,
   createTransactionApi,
   deleteSavedDescriptionApi,
   deleteTransactionApi,
-  fetchSavedDescriptionsApi,
-  fetchTransactionsApi,
-  logoutSessionApi,
-  restoreSessionApi,
+  subscribeToSavedDescriptions,
+  subscribeToTransactions,
+  syncUserProfile,
 } from './services/financeService';
 import {
   AppPage,
-  AuthUser,
   PaymentMethod,
   SavedDescriptionRecord,
   TransactionRecord,
@@ -26,10 +25,8 @@ import {
 } from './types';
 
 function CrisFinanceApp() {
-  const [initialSession] = useState(() => restoreSessionApi());
-  const [token, setToken] = useState<string | null>(initialSession?.token ?? null);
-  const [user, setUser] = useState<AuthUser | null>(initialSession?.user ?? null);
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('lancamento');
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -37,64 +34,81 @@ function CrisFinanceApp() {
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
-  const handleApiFailure = useCallback((err: unknown) => {
-    if (err instanceof ApiError && err.status === 401) {
-      logoutSessionApi();
-      setToken(null);
-      setUser(null);
-      setTransactions([]);
-      setSavedDescriptions([]);
-      setSessionNotice('Sua sessão expirou. Entre novamente.');
-      return;
-    }
-    setDataError(err instanceof Error ? err.message : 'Erro ao processar os dados.');
+  useEffect(() => {
+    const unsubscribe = subscribeToAuthState((nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        void syncUserProfile(nextUser).catch((err) => {
+          setDataError(err instanceof Error ? err.message : 'Erro ao sincronizar perfil.');
+        });
+      } else {
+        setTransactions([]);
+        setSavedDescriptions([]);
+        setDataError(null);
+      }
+    });
+    return unsubscribe;
   }, []);
 
-  const refreshData = useCallback(
-    async (authToken: string) => {
-      setLoadingData(true);
-      setDataError(null);
-      try {
-        const [txList, descList] = await Promise.all([
-          fetchTransactionsApi(authToken),
-          fetchSavedDescriptionsApi(authToken),
-        ]);
-        setTransactions(txList);
-        setSavedDescriptions(descList);
-      } catch (err) {
-        handleApiFailure(err);
-      } finally {
-        setLoadingData(false);
-      }
-    },
-    [handleApiFailure]
-  );
+  const uid = user?.uid ?? null;
 
   useEffect(() => {
-    if (!token) {
-      setTransactions([]);
-      setSavedDescriptions([]);
+    if (!authReady || !uid) {
+      setLoadingData(false);
       return;
     }
-    void refreshData(token);
-  }, [token, refreshData]);
 
-  const handleAuthenticated = (newToken: string, authUser: AuthUser) => {
-    setSessionNotice(null);
+    setLoadingData(true);
     setDataError(null);
-    setToken(newToken);
-    setUser(authUser);
-    setActivePage('lancamento');
-  };
+    let txLoaded = false;
+    let descLoaded = false;
 
-  const handleSignOut = () => {
-    logoutSessionApi();
-    setSessionNotice(null);
+    const markReady = () => {
+      if (txLoaded && descLoaded) {
+        setLoadingData(false);
+      }
+    };
+
+    const unsubTx = subscribeToTransactions(
+      uid,
+      (items) => {
+        setTransactions(items);
+        txLoaded = true;
+        markReady();
+      },
+      (err) => {
+        setDataError(err.message);
+        setLoadingData(false);
+      }
+    );
+
+    const unsubDesc = subscribeToSavedDescriptions(
+      uid,
+      (items) => {
+        setSavedDescriptions(items);
+        descLoaded = true;
+        markReady();
+      },
+      (err) => {
+        setDataError(err.message);
+        setLoadingData(false);
+      }
+    );
+
+    return () => {
+      unsubTx();
+      unsubDesc();
+    };
+  }, [authReady, uid]);
+
+  const handleSignOut = async () => {
     setDataError(null);
-    setToken(null);
-    setUser(null);
-    setTransactions([]);
-    setSavedDescriptions([]);
+    try {
+      await signOutGoogle();
+    } catch {
+      setDataError('Erro ao sair da conta.');
+    }
   };
 
   const handleSaveTransaction = async (payload: {
@@ -103,38 +117,46 @@ function CrisFinanceApp() {
     paymentMethod: PaymentMethod;
     type: TransactionType;
   }) => {
-    if (!token) return;
+    if (!uid) return;
     try {
-      await createTransactionApi(token, payload);
-      await refreshData(token);
+      await createTransactionApi(uid, payload);
     } catch (err) {
-      handleApiFailure(err);
+      setDataError(err instanceof Error ? err.message : 'Erro ao salvar lançamento na nuvem.');
       throw err;
     }
   };
 
   const handleDeleteTransaction = async (id: string) => {
-    if (!token) return;
+    if (!uid) return;
     try {
-      await deleteTransactionApi(token, id);
-      await refreshData(token);
+      await deleteTransactionApi(uid, id);
     } catch (err) {
-      handleApiFailure(err);
+      setDataError(err instanceof Error ? err.message : 'Erro ao excluir lançamento.');
     }
   };
 
   const handleDeleteSavedDescription = async (id: string) => {
-    if (!token) return;
+    if (!uid) return;
     try {
-      await deleteSavedDescriptionApi(token, id);
-      await refreshData(token);
+      await deleteSavedDescriptionApi(uid, id);
     } catch (err) {
-      handleApiFailure(err);
+      setDataError(err instanceof Error ? err.message : 'Erro ao excluir descrição.');
     }
   };
 
-  if (!token || !user) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} initialNotice={sessionNotice} />;
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3">
+          <BrandLogo size="lg" />
+          <span className="text-sm font-medium text-slate-500">Carregando...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen />;
   }
 
   const navItems: { id: AppPage; label: string }[] = [
@@ -179,11 +201,16 @@ function CrisFinanceApp() {
             })}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            {user.email && (
+              <span className="hidden sm:inline text-xs text-slate-500 truncate max-w-[180px]">
+                {user.email}
+              </span>
+            )}
             <button
               type="button"
-              title={user.email}
-              onClick={handleSignOut}
+              title={user.email ?? 'Sair'}
+              onClick={() => void handleSignOut()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -222,13 +249,13 @@ function CrisFinanceApp() {
             role="alert"
             className="mb-6 px-4 py-3 bg-rose-50 border border-rose-200 rounded-lg flex items-center justify-between gap-4 text-sm text-rose-800"
           >
-            <span>{dataError}</span>
+            <span className="break-words">{dataError}</span>
             <button
               type="button"
-              onClick={() => token && void refreshData(token)}
+              onClick={() => setDataError(null)}
               className="text-xs font-semibold underline shrink-0 cursor-pointer"
             >
-              Tentar novamente
+              Fechar
             </button>
           </div>
         )}

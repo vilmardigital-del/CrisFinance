@@ -43,6 +43,8 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
   const [amountInput, setAmountInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<TransactionType>('entrada');
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
   const [popupStep, setPopupStep] = useState<'payment' | 'type' | null>(null);
   const [pendingAmount, setPendingAmount] = useState<number>(0);
@@ -50,6 +52,7 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
   const [isSaving, setIsSaving] = useState(false);
 
   const descriptionInputRef = useRef<HTMLInputElement>(null);
+  const descriptionFieldRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -58,9 +61,23 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        descriptionFieldRef.current &&
+        !descriptionFieldRef.current.contains(event.target as Node)
+      ) {
+        setIsHistoryOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const filteredSavedDescriptions = useMemo(() => {
     const query = description.trim().toLowerCase();
-    if (!query) return savedDescriptions;
+    if (!query) return [];
     return savedDescriptions.filter((item) =>
       item.text.toLowerCase().includes(query)
     );
@@ -130,6 +147,8 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
       setPendingAmount(0);
       setSelectedPayment(null);
       setPopupStep(null);
+      setIsHistoryOpen(false);
+      setHighlightedIndex(-1);
       setActiveView(type);
       setNow(new Date());
     } catch (err) {
@@ -158,7 +177,7 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
         </div>
 
         <form onSubmit={handleOpenPopups} className="mt-5 space-y-5">
-          <div className="space-y-2">
+          <div ref={descriptionFieldRef} className="space-y-2 relative">
             <label
               htmlFor="service-description"
               className="block text-sm font-medium text-slate-700"
@@ -169,40 +188,92 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
               ref={descriptionInputRef}
               id="service-description"
               type="text"
+              autoComplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={isHistoryOpen && filteredSavedDescriptions.length > 0}
+              aria-controls="description-history-list"
               maxLength={MAX_DESCRIPTION_LENGTH}
               value={description}
               onChange={(e) => {
-                setDescription(e.target.value);
+                const nextValue = e.target.value;
+                setDescription(nextValue);
+                setIsHistoryOpen(nextValue.trim().length > 0);
+                setHighlightedIndex(-1);
                 if (formError) setFormError(null);
+              }}
+              onKeyDown={(e) => {
+                if (!isHistoryOpen || filteredSavedDescriptions.length === 0) return;
+
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setHighlightedIndex((prev) =>
+                    prev < filteredSavedDescriptions.length - 1 ? prev + 1 : 0
+                  );
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setHighlightedIndex((prev) =>
+                    prev > 0 ? prev - 1 : filteredSavedDescriptions.length - 1
+                  );
+                } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+                  e.preventDefault();
+                  const chosen = filteredSavedDescriptions[highlightedIndex];
+                  if (chosen) {
+                    setDescription(chosen.text);
+                    setIsHistoryOpen(false);
+                    setHighlightedIndex(-1);
+                    if (formError) setFormError(null);
+                  }
+                } else if (e.key === 'Escape') {
+                  setIsHistoryOpen(false);
+                  setHighlightedIndex(-1);
+                }
               }}
               placeholder="Ex.: Mercado, Venda, Energia"
               className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 transition-colors"
             />
 
-            {filteredSavedDescriptions.length > 0 && (
-              <div className="pt-1 flex flex-wrap gap-2">
-                {filteredSavedDescriptions.map((item) => (
+            {isHistoryOpen && filteredSavedDescriptions.length > 0 && (
+              <div
+                id="description-history-list"
+                role="listbox"
+                aria-label="Sugestões de descrição"
+                className="absolute left-0 right-0 top-full mt-1 z-20 bg-white border border-slate-200 rounded-lg shadow-md max-h-56 overflow-y-auto divide-y divide-slate-100"
+              >
+                {filteredSavedDescriptions.map((item, idx) => (
                   <div
                     key={item.id}
-                    className="inline-flex items-center border border-slate-200 bg-slate-50 rounded-lg overflow-hidden"
+                    role="option"
+                    aria-selected={idx === highlightedIndex}
+                    className={`flex items-center justify-between gap-2 transition-colors ${
+                      idx === highlightedIndex ? 'bg-slate-100' : 'hover:bg-slate-50'
+                    }`}
                   >
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setDescription(item.text);
+                        setIsHistoryOpen(false);
+                        setHighlightedIndex(-1);
                         if (formError) setFormError(null);
+                        descriptionInputRef.current?.focus();
                       }}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex-1 min-h-[40px] px-3.5 py-2 text-left text-sm text-slate-800 truncate cursor-pointer"
                     >
                       {item.text}
                     </button>
                     <button
                       type="button"
                       aria-label={`Remover ${item.text}`}
-                      onClick={() => void onDeleteSavedDescription(item.id)}
-                      className="px-1.5 py-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onDeleteSavedDescription(item.id);
+                      }}
+                      className="min-h-[40px] px-3 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
