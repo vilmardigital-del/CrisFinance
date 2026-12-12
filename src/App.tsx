@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { LogOut } from 'lucide-react';
+import { LogOut, Monitor, Smartphone } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { DateListPage } from './components/DateListPage';
+import { DeviceModeScreen } from './components/DeviceModeScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaunchPage } from './components/LaunchPage';
 import { LoginScreen } from './components/LoginScreen';
@@ -18,6 +19,7 @@ import {
 } from './services/financeService';
 import {
   AppPage,
+  LayoutMode,
   PaymentMethod,
   SavedDescriptionRecord,
   TransactionRecord,
@@ -27,6 +29,7 @@ import {
 function CrisFinanceApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode | null>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('lancamento');
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -107,6 +110,7 @@ function CrisFinanceApp() {
     setDataError(null);
     try {
       await signOutGoogle();
+      setLayoutMode(null);
       setActivePage('lancamento');
     } catch {
       setDataError('Erro ao sair da conta.');
@@ -158,15 +162,133 @@ function CrisFinanceApp() {
     return <LoginScreen />;
   }
 
-  const navItems: { id: AppPage; label: string }[] = [
-    { id: 'lancamento', label: 'Lançamento' },
-    { id: 'lista', label: 'Lista por Data' },
-    { id: 'relatorios', label: 'Relatórios e Gráficos' },
+  if (!layoutMode) {
+    return <DeviceModeScreen onSelectMode={setLayoutMode} />;
+  }
+
+  const isMobileMode = layoutMode === 'mobile';
+
+  const navItems: { id: AppPage; label: string; mobileLabel: string }[] = [
+    { id: 'lancamento', label: 'Lançamento', mobileLabel: 'Lançamento' },
+    { id: 'lista', label: 'Filtro', mobileLabel: 'Filtro' },
+    { id: 'relatorios', label: 'Relatórios e Gráficos', mobileLabel: 'Relatórios' },
   ];
+
+  if (isMobileMode) {
+    return (
+      <div className="min-h-screen bg-slate-100 text-slate-900 flex justify-center print:bg-white print:block">
+        <div className="w-full max-w-[440px] min-h-screen bg-slate-50 border-x border-slate-200/80 flex flex-col shadow-sm print:max-w-none print:border-0 print:shadow-none">
+          <header className="bg-white border-b border-slate-200 print:hidden">
+            <div className="px-3.5 h-14 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setActivePage('lancamento')}
+                className="inline-flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BrandLogo size="sm" />
+                <span>CrisFinance</span>
+              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  title="Mudar para Modo PC"
+                  onClick={() => setLayoutMode('pc')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>PC</span>
+                </button>
+                <button
+                  type="button"
+                  title={user.email ?? 'Sair'}
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sair</span>
+                </button>
+              </div>
+            </div>
+
+            <nav
+              aria-label="Navegação modo celular"
+              className="grid grid-cols-3 border-t border-slate-200"
+            >
+              {navItems.map((item) => {
+                const isActive = activePage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActivePage(item.id)}
+                    className={`py-2.5 text-xs font-semibold text-center border-b-2 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-slate-900 border-slate-900 bg-slate-50/70'
+                        : 'text-slate-500 border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    {item.mobileLabel}
+                  </button>
+                );
+              })}
+            </nav>
+          </header>
+
+          <main className="flex-1 w-full px-3.5 py-4">
+            {dataError && (
+              <div
+                role="alert"
+                className="mb-4 px-3.5 py-2.5 bg-rose-50 border border-rose-200 rounded-lg flex items-center justify-between gap-3 text-xs text-rose-800"
+              >
+                <span className="break-words">{dataError}</span>
+                <button
+                  type="button"
+                  onClick={() => setDataError(null)}
+                  className="font-semibold underline shrink-0 cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
+            )}
+
+            {activePage === 'lancamento' && (
+              <LaunchPage
+                transactions={transactions}
+                savedDescriptions={savedDescriptions}
+                loading={loadingData}
+                layoutMode="mobile"
+                onSaveTransaction={handleSaveTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+                onDeleteSavedDescription={handleDeleteSavedDescription}
+              />
+            )}
+
+            {activePage === 'lista' && (
+              <DateListPage
+                transactions={transactions}
+                loading={loadingData}
+                layoutMode="mobile"
+                onDeleteTransaction={handleDeleteTransaction}
+              />
+            )}
+
+            {activePage === 'relatorios' && (
+              <ReportsPage
+                transactions={transactions}
+                loading={loadingData}
+                layoutMode="mobile"
+              />
+            )}
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      <header className="bg-white border-b border-slate-200">
+      <header className="bg-white border-b border-slate-200 print:hidden">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
@@ -200,12 +322,21 @@ function CrisFinanceApp() {
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {user.email && (
               <span className="hidden lg:inline text-xs text-slate-500 truncate max-w-[200px]">
                 {user.email}
               </span>
             )}
+            <button
+              type="button"
+              title="Mudar para Modo Celular"
+              onClick={() => setLayoutMode('mobile')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Celular</span>
+            </button>
             <button
               type="button"
               title={user.email ?? 'Sair'}
@@ -264,6 +395,7 @@ function CrisFinanceApp() {
             transactions={transactions}
             savedDescriptions={savedDescriptions}
             loading={loadingData}
+            layoutMode="pc"
             onSaveTransaction={handleSaveTransaction}
             onDeleteTransaction={handleDeleteTransaction}
             onDeleteSavedDescription={handleDeleteSavedDescription}
@@ -274,12 +406,17 @@ function CrisFinanceApp() {
           <DateListPage
             transactions={transactions}
             loading={loadingData}
+            layoutMode="pc"
             onDeleteTransaction={handleDeleteTransaction}
           />
         )}
 
         {activePage === 'relatorios' && (
-          <ReportsPage transactions={transactions} loading={loadingData} />
+          <ReportsPage
+            transactions={transactions}
+            loading={loadingData}
+            layoutMode="pc"
+          />
         )}
       </main>
     </div>

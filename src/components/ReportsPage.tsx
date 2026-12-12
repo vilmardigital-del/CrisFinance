@@ -3,6 +3,7 @@ import {
   formatCurrency,
   formatDateKeyPtBr,
   getLocalDateKey,
+  LayoutMode,
   PAYMENT_METHODS,
   PaymentMethod,
   TransactionRecord,
@@ -11,6 +12,7 @@ import {
 interface ReportsPageProps {
   transactions: TransactionRecord[];
   loading: boolean;
+  layoutMode?: LayoutMode;
 }
 
 type PeriodFilter = 'all' | 'month' | 'today';
@@ -34,7 +36,9 @@ interface DailyBarPoint {
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   transactions,
   loading,
+  layoutMode = 'pc',
 }) => {
+  const isMobile = layoutMode === 'mobile';
   const [period, setPeriod] = useState<PeriodFilter>('all');
   const [hoveredDateKey, setHoveredDateKey] = useState<string | null>(null);
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
@@ -172,14 +176,22 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     : null;
 
   return (
-    <div className="space-y-8">
+    <div className={isMobile ? 'space-y-5' : 'space-y-8'}>
       {/* Cabeçalho e filtro de período */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="text-lg font-semibold text-slate-900">
+      <div
+        className={`flex ${
+          isMobile ? 'flex-col gap-3' : 'flex-col sm:flex-row sm:items-center justify-between gap-4'
+        }`}
+      >
+        <h1 className={isMobile ? 'text-base font-semibold text-slate-900' : 'text-lg font-semibold text-slate-900'}>
           Relatórios e Gráficos
         </h1>
 
-        <div className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg self-start">
+        <div
+          className={`${
+            isMobile ? 'grid grid-cols-3 w-full' : 'inline-flex self-start'
+          } items-center p-1 bg-slate-100 border border-slate-200 rounded-lg`}
+        >
           {(
             [
               { id: 'all', label: 'Todo o período' },
@@ -191,7 +203,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               key={item.id}
               type="button"
               onClick={() => setPeriod(item.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 period === item.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -205,29 +217,43 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
       {/* 1. Relatório Geral Bruto */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
+        <div className={`${isMobile ? 'px-4 py-3.5' : 'px-6 py-4'} border-b border-slate-200`}>
           <h2 className="text-base font-semibold text-slate-900">
             Relatório Geral Bruto
           </h2>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-b border-slate-200">
-          <div className="p-5">
+        <div
+          className={`grid ${
+            isMobile ? 'grid-cols-2 divide-y divide-x' : 'grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x'
+          } divide-slate-200 border-b border-slate-200`}
+        >
+          <div className={isMobile ? 'p-3.5' : 'p-5'}>
             <p className="text-xs font-medium text-slate-500">Total Entradas</p>
-            <p className="mt-1.5 text-xl font-semibold font-mono tabular-nums text-emerald-700">
+            <p
+              className={`mt-1.5 font-semibold font-mono tabular-nums text-emerald-700 ${
+                isMobile ? 'text-base' : 'text-xl'
+              }`}
+            >
               {formatCurrency(grossSummary.totalEntradas)}
             </p>
           </div>
-          <div className="p-5">
+          <div className={isMobile ? 'p-3.5' : 'p-5'}>
             <p className="text-xs font-medium text-slate-500">Total Saídas</p>
-            <p className="mt-1.5 text-xl font-semibold font-mono tabular-nums text-rose-700">
+            <p
+              className={`mt-1.5 font-semibold font-mono tabular-nums text-rose-700 ${
+                isMobile ? 'text-base' : 'text-xl'
+              }`}
+            >
               {formatCurrency(grossSummary.totalSaidas)}
             </p>
           </div>
-          <div className="p-5">
+          <div className={isMobile ? 'p-3.5' : 'p-5'}>
             <p className="text-xs font-medium text-slate-500">Saldo Bruto</p>
             <p
-              className={`mt-1.5 text-xl font-semibold font-mono tabular-nums ${
+              className={`mt-1.5 font-semibold font-mono tabular-nums ${
+                isMobile ? 'text-base' : 'text-xl'
+              } ${
                 grossSummary.saldoBruto >= 0
                   ? 'text-slate-900'
                   : 'text-rose-700'
@@ -236,56 +262,89 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               {formatCurrency(grossSummary.saldoBruto)}
             </p>
           </div>
-          <div className="p-5">
+          <div className={isMobile ? 'p-3.5' : 'p-5'}>
             <p className="text-xs font-medium text-slate-500">Lançamentos</p>
-            <p className="mt-1.5 text-xl font-semibold font-mono tabular-nums text-slate-900">
+            <p
+              className={`mt-1.5 font-semibold font-mono tabular-nums text-slate-900 ${
+                isMobile ? 'text-base' : 'text-xl'
+              }`}
+            >
               {grossSummary.count}
             </p>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50/70">
-                <th className="py-2.5 px-6">Forma de Pagamento</th>
-                <th className="py-2.5 px-4 text-right">Qtd.</th>
-                <th className="py-2.5 px-4 text-right">Entradas</th>
-                <th className="py-2.5 px-4 text-right">Saídas</th>
-                <th className="py-2.5 px-6 text-right">Total Movimentado</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {PAYMENT_METHODS.map((pm) => {
-                const stats = grossSummary.byPayment[pm.value];
-                const gross = stats.entradas + stats.saidas;
-                return (
-                  <tr key={pm.value} className="hover:bg-slate-50/60">
-                    <td className="py-3 px-6 font-medium text-slate-900">
+        {isMobile ? (
+          <div className="divide-y divide-slate-100">
+            {PAYMENT_METHODS.map((pm) => {
+              const stats = grossSummary.byPayment[pm.value];
+              const gross = stats.entradas + stats.saidas;
+              return (
+                <div key={pm.value} className="px-4 py-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-slate-900">
                       {pm.label}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600">
-                      {stats.count}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700">
-                      {formatCurrency(stats.entradas)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-rose-700">
-                      {formatCurrency(stats.saidas)}
-                    </td>
-                    <td className="py-3 px-6 text-right font-mono tabular-nums font-semibold text-slate-900">
+                    </span>
+                    <span className="text-sm font-semibold font-mono tabular-nums text-slate-900">
                       {formatCurrency(gross)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
+                    <span>{stats.count} lanç.</span>
+                    <span>
+                      <span className="text-emerald-700">+{formatCurrency(stats.entradas)}</span>
+                      {' · '}
+                      <span className="text-rose-700">-{formatCurrency(stats.saidas)}</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50/70">
+                  <th className="py-2.5 px-6">Forma de Pagamento</th>
+                  <th className="py-2.5 px-4 text-right">Qtd.</th>
+                  <th className="py-2.5 px-4 text-right">Entradas</th>
+                  <th className="py-2.5 px-4 text-right">Saídas</th>
+                  <th className="py-2.5 px-6 text-right">Total Movimentado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {PAYMENT_METHODS.map((pm) => {
+                  const stats = grossSummary.byPayment[pm.value];
+                  const gross = stats.entradas + stats.saidas;
+                  return (
+                    <tr key={pm.value} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-6 font-medium text-slate-900">
+                        {pm.label}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600">
+                        {stats.count}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700">
+                        {formatCurrency(stats.entradas)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-rose-700">
+                        {formatCurrency(stats.saidas)}
+                      </td>
+                      <td className="py-3 px-6 text-right font-mono tabular-nums font-semibold text-slate-900">
+                        {formatCurrency(gross)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* 2. Gráfico Geral Bruto */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+      <section className={`bg-white border border-slate-200 rounded-xl ${isMobile ? 'p-4 space-y-5' : 'p-6 space-y-6'}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-slate-900">
             Gráfico Geral Bruto
@@ -307,9 +366,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             Sem dados para exibir no gráfico geral bruto.
           </p>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
+          <div className={isMobile ? 'grid grid-cols-1 gap-6' : 'grid grid-cols-1 lg:grid-cols-12 gap-8 items-end'}>
             {/* Comparativo Total Bruto */}
-            <div className="lg:col-span-4 space-y-4">
+            <div className={isMobile ? 'space-y-4' : 'lg:col-span-4 space-y-4'}>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-medium">
                   <span className="text-slate-700">Entradas Totais</span>
@@ -346,7 +405,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </div>
 
             {/* Evolução Diária (Entradas vs Saídas por data) */}
-            <div className="lg:col-span-8">
+            <div className={isMobile ? 'overflow-x-auto' : 'lg:col-span-8'}>
               <div className="h-6 text-xs font-mono tabular-nums text-slate-600 mb-2">
                 {hoveredDay ? (
                   <span>
@@ -445,7 +504,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
       {/* 3. Relatório por Detalhe de Categoria */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
+        <div className={`${isMobile ? 'px-4 py-3.5' : 'px-6 py-4'} border-b border-slate-200`}>
           <h2 className="text-base font-semibold text-slate-900">
             Relatório por Detalhe de Categoria
           </h2>
@@ -454,6 +513,31 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         {categoryRows.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-slate-500">
             Nenhuma categoria registrada no período.
+          </div>
+        ) : isMobile ? (
+          <div className="divide-y divide-slate-100">
+            {categoryRows.map((row) => (
+              <div key={row.category} className="px-4 py-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-slate-900 truncate">
+                    {row.category}
+                  </span>
+                  <span className="text-sm font-semibold font-mono tabular-nums text-slate-900 shrink-0">
+                    {formatCurrency(row.totalGross)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
+                  <span>
+                    {row.count}x · {row.sharePercent.toFixed(1)}%
+                  </span>
+                  <span>
+                    <span className="text-emerald-700">+{formatCurrency(row.entradas)}</span>
+                    {' · '}
+                    <span className="text-rose-700">-{formatCurrency(row.saidas)}</span>
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -498,7 +582,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       </section>
 
       {/* 4. Gráfico por Detalhe de Categorias */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+      <section className={`bg-white border border-slate-200 rounded-xl ${isMobile ? 'p-4 space-y-4' : 'p-6 space-y-5'}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900">
             Gráfico por Detalhe de Categorias

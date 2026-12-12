@@ -1,6 +1,7 @@
 export type PaymentMethod = 'pix' | 'moeda' | 'debito' | 'credito' | 'boleto';
 export type TransactionType = 'entrada' | 'saida';
 export type AppPage = 'lancamento' | 'lista' | 'relatorios';
+export type LayoutMode = 'pc' | 'mobile';
 
 export interface AuthUser {
   id: string;
