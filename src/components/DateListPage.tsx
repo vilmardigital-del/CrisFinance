@@ -292,21 +292,60 @@ export const DateListPage: React.FC<DateListPageProps> = ({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div
             className={`${
-              isMobile ? 'px-4 py-3' : 'px-6 py-3.5'
-            } bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2`}
+              isMobile ? 'p-3' : 'px-6 py-3.5'
+            } bg-slate-50 border-b border-slate-200`}
           >
-            <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums">
-              <span className="text-emerald-700">
-                Entradas: {formatCurrency(reportSummary.totalEntradas)}
-              </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-rose-700">
-                Saídas: {formatCurrency(reportSummary.totalSaidas)}
-              </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="font-semibold text-slate-900">
-                Saldo: {formatCurrency(reportSummary.balance)}
-              </span>
+            <div className={`grid grid-cols-3 ${isMobile ? 'gap-2' : 'gap-3'}`}>
+              <div
+                className={`bg-white border border-slate-200 rounded-lg min-w-0 ${
+                  isMobile ? 'px-2.5 py-2' : 'px-3.5 py-2.5'
+                }`}
+              >
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Entradas
+                </span>
+                <span
+                  className={`mt-0.5 block font-semibold font-mono tabular-nums text-emerald-700 truncate ${
+                    isMobile ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  {formatCurrency(reportSummary.totalEntradas)}
+                </span>
+              </div>
+
+              <div
+                className={`bg-white border border-slate-200 rounded-lg min-w-0 ${
+                  isMobile ? 'px-2.5 py-2' : 'px-3.5 py-2.5'
+                }`}
+              >
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Saídas
+                </span>
+                <span
+                  className={`mt-0.5 block font-semibold font-mono tabular-nums text-rose-700 truncate ${
+                    isMobile ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  {formatCurrency(reportSummary.totalSaidas)}
+                </span>
+              </div>
+
+              <div
+                className={`bg-white border border-slate-200 rounded-lg min-w-0 ${
+                  isMobile ? 'px-2.5 py-2' : 'px-3.5 py-2.5'
+                }`}
+              >
+                <span className="block text-[11px] font-medium text-slate-500">
+                  Saldo
+                </span>
+                <span
+                  className={`mt-0.5 block font-semibold font-mono tabular-nums text-slate-900 truncate ${
+                    isMobile ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  {formatCurrency(reportSummary.balance)}
+                </span>
+              </div>
             </div>
           </div>
 
