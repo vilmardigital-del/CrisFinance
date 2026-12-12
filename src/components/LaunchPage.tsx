@@ -46,10 +46,18 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
-  const [popupStep, setPopupStep] = useState<'payment' | 'type' | null>(null);
+  const [popupStep, setPopupStep] = useState<'payment' | 'type' | 'confirm' | null>(null);
   const [pendingAmount, setPendingAmount] = useState<number>(0);
   const [selectedPayment, setSelectedPayment] = useState<PaymentMethod | null>(null);
+  const [selectedType, setSelectedType] = useState<TransactionType | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'transaction' | 'description';
+    id: string;
+    label: string;
+  } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const descriptionInputRef = useRef<HTMLInputElement>(null);
   const descriptionFieldRef = useRef<HTMLDivElement>(null);
@@ -124,6 +132,7 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
 
     setPendingAmount(parsedAmount);
     setSelectedPayment(null);
+    setSelectedType(null);
     setPopupStep('payment');
   };
 
@@ -132,24 +141,30 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
     setPopupStep('type');
   };
 
-  const handleSelectTypeAndSave = async (type: TransactionType) => {
-    if (!selectedPayment || isSaving) return;
+  const handleSelectType = (type: TransactionType) => {
+    setSelectedType(type);
+    setPopupStep('confirm');
+  };
+
+  const handleConfirmSave = async () => {
+    if (!selectedPayment || !selectedType || isSaving) return;
     setIsSaving(true);
     try {
       await onSaveTransaction({
         description: description.trim(),
         amount: pendingAmount,
         paymentMethod: selectedPayment,
-        type,
+        type: selectedType,
       });
       setDescription('');
       setAmountInput('');
       setPendingAmount(0);
       setSelectedPayment(null);
+      setSelectedType(null);
       setPopupStep(null);
       setIsHistoryOpen(false);
       setHighlightedIndex(-1);
-      setActiveView(type);
+      setActiveView(selectedType);
       setNow(new Date());
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Erro ao salvar lançamento.');
@@ -163,6 +178,22 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
     if (isSaving) return;
     setPopupStep(null);
     setSelectedPayment(null);
+    setSelectedType(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      if (pendingDelete.kind === 'transaction') {
+        await onDeleteTransaction(pendingDelete.id);
+      } else {
+        await onDeleteSavedDescription(pendingDelete.id);
+      }
+      setPendingDelete(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -269,7 +300,12 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void onDeleteSavedDescription(item.id);
+                        setIsHistoryOpen(false);
+                        setPendingDelete({
+                          kind: 'description',
+                          id: item.id,
+                          label: item.text,
+                        });
                       }}
                       className="min-h-[40px] px-3 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
                     >
@@ -415,7 +451,13 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
                   <button
                     type="button"
                     aria-label={`Excluir ${tx.description}`}
-                    onClick={() => void onDeleteTransaction(tx.id)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'transaction',
+                        id: tx.id,
+                        label: `${tx.description} (${formatCurrency(tx.amount)})`,
+                      })
+                    }
                     className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -432,12 +474,65 @@ export const LaunchPage: React.FC<LaunchPageProps> = ({
         description={description.trim()}
         amount={pendingAmount}
         selectedPayment={selectedPayment}
+        selectedType={selectedType}
         isSaving={isSaving}
         onSelectPayment={handleSelectPayment}
+        onSelectType={handleSelectType}
         onBackToPayment={() => setPopupStep('payment')}
-        onSelectTypeAndSave={(type) => void handleSelectTypeAndSave(type)}
+        onBackToType={() => setPopupStep('type')}
+        onConfirmSave={() => void handleConfirmSave()}
         onClose={handleClosePopups}
       />
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-confirm-title"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <h2 id="delete-confirm-title" className="text-base font-semibold text-slate-900">
+                Confirmar exclusão no Google Drive
+              </h2>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setPendingDelete(null)}
+                aria-label="Fechar"
+                className="p-2 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-5">
+              <p className="text-sm text-slate-700 leading-relaxed">
+                Tem certeza que deseja excluir{' '}
+                <strong>{pendingDelete.label}</strong> e atualizar os dados salvos no seu Google Drive?
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setPendingDelete(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isDeleting ? 'Excluindo...' : 'Confirmar exclusão'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

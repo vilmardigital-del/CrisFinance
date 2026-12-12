@@ -1,20 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { LogOut } from 'lucide-react';
+import { LogOut, RefreshCw } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { DateListPage } from './components/DateListPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaunchPage } from './components/LaunchPage';
 import { LoginScreen } from './components/LoginScreen';
 import { ReportsPage } from './components/ReportsPage';
-import { signOutGoogle, subscribeToAuthState } from './firebase';
+import { clearAccessToken, getAccessToken, initAuth, logout } from './firebase';
 import {
-  createTransactionApi,
-  deleteSavedDescriptionApi,
-  deleteTransactionApi,
-  subscribeToSavedDescriptions,
-  subscribeToTransactions,
-  syncUserProfile,
+  createCloudTransaction,
+  deleteCloudSavedDescription,
+  deleteCloudTransaction,
+  DriveAuthError,
+  loadCloudFinanceData,
 } from './services/financeService';
 import {
   AppPage,
@@ -26,7 +25,10 @@ import {
 
 function CrisFinanceApp() {
   const [authReady, setAuthReady] = useState(false);
+  const [needsAuth, setNeedsAuth] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [activePage, setActivePage] = useState<AppPage>('lancamento');
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -34,78 +36,93 @@ function CrisFinanceApp() {
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
+  const handleDriveFailure = useCallback((err: unknown) => {
+    if (err instanceof DriveAuthError) {
+      clearAccessToken();
+      setAccessToken(null);
+      setNeedsAuth(true);
+      setAuthNotice(err.message);
+      return;
+    }
+    setDataError(err instanceof Error ? err.message : 'Erro ao sincronizar com o Google Drive.');
+  }, []);
+
+  const refreshFromDrive = useCallback(
+    async (token: string) => {
+      setLoadingData(true);
+      setDataError(null);
+      try {
+        const result = await loadCloudFinanceData(token);
+        setTransactions(result.transactions);
+        setSavedDescriptions(result.savedDescriptions);
+      } catch (err) {
+        handleDriveFailure(err);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [handleDriveFailure]
+  );
+
   useEffect(() => {
-    const unsubscribe = subscribeToAuthState((nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
-        void syncUserProfile(nextUser).catch((err) => {
-          setDataError(err instanceof Error ? err.message : 'Erro ao sincronizar perfil.');
-        });
-      } else {
+    const unsubscribe = initAuth(
+      (authedUser, token) => {
+        setUser(authedUser);
+        setAccessToken(token);
+        setNeedsAuth(false);
+        setAuthReady(true);
+        setAuthNotice(null);
+      },
+      () => {
+        setAccessToken(null);
+        setNeedsAuth(true);
+        setAuthReady(true);
         setTransactions([]);
         setSavedDescriptions([]);
-        setDataError(null);
       }
-    });
+    );
     return unsubscribe;
   }, []);
 
-  const uid = user?.uid ?? null;
+  useEffect(() => {
+    if (!accessToken || needsAuth) return;
+    void refreshFromDrive(accessToken);
+  }, [accessToken, needsAuth, refreshFromDrive]);
 
   useEffect(() => {
-    if (!authReady || !uid) {
-      setLoadingData(false);
-      return;
-    }
+    if (!accessToken || needsAuth) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const currentToken = getAccessToken();
+        if (currentToken) {
+          void refreshFromDrive(currentToken);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [accessToken, needsAuth, refreshFromDrive]);
 
-    setLoadingData(true);
+  const handleAuthenticated = (authedUser: User, token: string) => {
+    setUser(authedUser);
+    setAccessToken(token);
+    setNeedsAuth(false);
+    setAuthReady(true);
+    setAuthNotice(null);
     setDataError(null);
-    let txLoaded = false;
-    let descLoaded = false;
-
-    const markReady = () => {
-      if (txLoaded && descLoaded) {
-        setLoadingData(false);
-      }
-    };
-
-    const unsubTx = subscribeToTransactions(
-      uid,
-      (items) => {
-        setTransactions(items);
-        txLoaded = true;
-        markReady();
-      },
-      (err) => {
-        setDataError(err.message);
-        setLoadingData(false);
-      }
-    );
-
-    const unsubDesc = subscribeToSavedDescriptions(
-      uid,
-      (items) => {
-        setSavedDescriptions(items);
-        descLoaded = true;
-        markReady();
-      },
-      (err) => {
-        setDataError(err.message);
-        setLoadingData(false);
-      }
-    );
-
-    return () => {
-      unsubTx();
-      unsubDesc();
-    };
-  }, [authReady, uid]);
+    setActivePage('lancamento');
+  };
 
   const handleSignOut = async () => {
     setDataError(null);
+    setAuthNotice(null);
     try {
-      await signOutGoogle();
+      await logout();
+      setUser(null);
+      setAccessToken(null);
+      setNeedsAuth(true);
+      setTransactions([]);
+      setSavedDescriptions([]);
     } catch {
       setDataError('Erro ao sair da conta.');
     }
@@ -117,30 +134,48 @@ function CrisFinanceApp() {
     paymentMethod: PaymentMethod;
     type: TransactionType;
   }) => {
-    if (!uid) return;
+    const currentToken = getAccessToken() ?? accessToken;
+    if (!currentToken || !user) {
+      setNeedsAuth(true);
+      throw new Error('Entre com sua conta Google para salvar.');
+    }
     try {
-      await createTransactionApi(uid, payload);
+      const updated = await createCloudTransaction(currentToken, user.uid, payload);
+      setTransactions(updated.transactions);
+      setSavedDescriptions(updated.savedDescriptions);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Erro ao salvar lançamento na nuvem.');
+      handleDriveFailure(err);
       throw err;
     }
   };
 
   const handleDeleteTransaction = async (id: string) => {
-    if (!uid) return;
+    const currentToken = getAccessToken() ?? accessToken;
+    if (!currentToken) {
+      setNeedsAuth(true);
+      return;
+    }
     try {
-      await deleteTransactionApi(uid, id);
+      const updated = await deleteCloudTransaction(currentToken, id);
+      setTransactions(updated.transactions);
+      setSavedDescriptions(updated.savedDescriptions);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Erro ao excluir lançamento.');
+      handleDriveFailure(err);
     }
   };
 
   const handleDeleteSavedDescription = async (id: string) => {
-    if (!uid) return;
+    const currentToken = getAccessToken() ?? accessToken;
+    if (!currentToken) {
+      setNeedsAuth(true);
+      return;
+    }
     try {
-      await deleteSavedDescriptionApi(uid, id);
+      const updated = await deleteCloudSavedDescription(currentToken, id);
+      setTransactions(updated.transactions);
+      setSavedDescriptions(updated.savedDescriptions);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Erro ao excluir descrição.');
+      handleDriveFailure(err);
     }
   };
 
@@ -155,8 +190,8 @@ function CrisFinanceApp() {
     );
   }
 
-  if (!user) {
-    return <LoginScreen />;
+  if (needsAuth || !user || !accessToken) {
+    return <LoginScreen onAuthenticated={handleAuthenticated} notice={authNotice} />;
   }
 
   const navItems: { id: AppPage; label: string }[] = [
@@ -201,12 +236,17 @@ function CrisFinanceApp() {
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {user.email && (
-              <span className="hidden sm:inline text-xs text-slate-500 truncate max-w-[180px]">
-                {user.email}
-              </span>
-            )}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              title="Sincronizar com Google Drive"
+              disabled={loadingData}
+              onClick={() => void refreshFromDrive(accessToken)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Sincronizar</span>
+            </button>
             <button
               type="button"
               title={user.email ?? 'Sair'}
@@ -252,10 +292,10 @@ function CrisFinanceApp() {
             <span className="break-words">{dataError}</span>
             <button
               type="button"
-              onClick={() => setDataError(null)}
+              onClick={() => void refreshFromDrive(accessToken)}
               className="text-xs font-semibold underline shrink-0 cursor-pointer"
             >
-              Fechar
+              Tentar novamente
             </button>
           </div>
         )}

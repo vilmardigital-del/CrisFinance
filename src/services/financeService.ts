@@ -1,20 +1,3 @@
-import type { User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import { auth, db } from '../firebase';
 import {
   getLocalDateKey,
   PaymentMethod,
@@ -23,198 +6,198 @@ import {
   TransactionType,
 } from '../types';
 
-enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
+const DRIVE_DATA_FILENAME = 'crisfinance_data.json';
+
+export class DriveAuthError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
-interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+interface DriveFinanceFile {
+  version: 1;
+  updatedAt: string;
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+}
+
+function generateId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+async function driveFetch(
+  url: string,
+  accessToken: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(init.headers ?? {}),
+    },
+  });
+
+  if (response.status === 401) {
+    throw new DriveAuthError('Sua conexão com o Google Drive expirou. Entre novamente.', 401);
+  }
+  if (response.status === 403) {
+    throw new DriveAuthError(
+      'Permissão insuficiente no Google Drive. Entre novamente e autorize o acesso.',
+      403
+    );
+  }
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(errText || `Erro ao acessar o Google Drive (HTTP ${response.status}).`);
+  }
+
+  return response;
+}
+
+async function findDriveDataFileId(accessToken: string): Promise<string | null> {
+  const query = encodeURIComponent(`name='${DRIVE_DATA_FILENAME}' and trashed=false`);
+  const url = `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=1`;
+  const res = await driveFetch(url, accessToken);
+  const payload = (await res.json()) as { files?: Array<{ id?: string }> };
+  return payload.files?.[0]?.id ?? null;
+}
+
+async function readDriveDataFile(
+  accessToken: string
+): Promise<{ fileId: string | null; data: DriveFinanceFile }> {
+  const fileId = await findDriveDataFileId(accessToken);
+  if (!fileId) {
+    return {
+      fileId: null,
+      data: {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        transactions: [],
+        savedDescriptions: [],
+      },
+    };
+  }
+
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+    accessToken
+  );
+
+  const rawText = await res.text();
+  if (!rawText.trim()) {
+    return {
+      fileId,
+      data: {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        transactions: [],
+        savedDescriptions: [],
+      },
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as Partial<DriveFinanceFile>;
+    const transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
+    const savedDescriptions = Array.isArray(parsed.savedDescriptions)
+      ? parsed.savedDescriptions
+      : [];
+    return {
+      fileId,
+      data: {
+        version: 1,
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+        transactions,
+        savedDescriptions,
+      },
+    };
+  } catch {
+    throw new Error('O arquivo de dados no Google Drive está corrompido.');
+  }
+}
+
+async function writeDriveDataFile(
+  accessToken: string,
+  fileId: string | null,
+  data: DriveFinanceFile
+): Promise<void> {
+  const jsonContent = JSON.stringify(data);
+
+  if (!fileId) {
+    const boundary = `crisfinance_${generateId().replace(/-/g, '')}`;
+    const metadata = JSON.stringify({
+      name: DRIVE_DATA_FILENAME,
+      parents: ['appDataFolder'],
+      mimeType: 'application/json',
+    });
+
+    const multipartBody =
+      `--${boundary}\r\n` +
+      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+      `${metadata}\r\n` +
+      `--${boundary}\r\n` +
+      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+      `${jsonContent}\r\n` +
+      `--${boundary}--`;
+
+    await driveFetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
+      accessToken,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      }
+    );
+    return;
+  }
+
+  await driveFetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id`,
+    accessToken,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: jsonContent,
+    }
+  );
+}
+
+function sortRecords(data: DriveFinanceFile): {
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+} {
+  return {
+    transactions: [...data.transactions].sort((a, b) =>
+      (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+    ),
+    savedDescriptions: [...data.savedDescriptions].sort((a, b) =>
+      (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '')
+    ),
   };
 }
 
-function handleFirestoreError(
-  error: unknown,
-  operationType: OperationType,
-  path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+export async function loadCloudFinanceData(accessToken: string): Promise<{
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+}> {
+  const { data } = await readDriveDataFile(accessToken);
+  return sortRecords(data);
 }
 
-function timestampToIso(value: unknown): string | null {
-  if (value instanceof Timestamp) {
-    return value.toDate().toISOString();
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  return null;
-}
-
-function makeDescriptionId(text: string): string {
-  const normalized = text.trim().toLowerCase();
-  let h1 = 2166136261;
-  let h2 = 3735928559;
-  for (let i = 0; i < normalized.length; i += 1) {
-    const code = normalized.charCodeAt(i);
-    h1 ^= code;
-    h1 = Math.imul(h1, 16777619);
-    h2 ^= code + i;
-    h2 = Math.imul(h2, 2246822519);
-  }
-  return `desc_${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
-}
-
-export async function syncUserProfile(user: User): Promise<void> {
-  const profilePath = `users/${user.uid}`;
-  const userRef = doc(db, 'users', user.uid);
-  const email = (user.email ?? '').slice(0, 254);
-  const displayName = (user.displayName ?? '').slice(0, 120);
-
-  let snap;
-  try {
-    snap = await getDoc(userRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, profilePath);
-  }
-
-  try {
-    if (!snap.exists()) {
-      await setDoc(userRef, {
-        uid: user.uid,
-        email,
-        displayName,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const data = snap.data();
-      if (data.email !== email || data.displayName !== displayName) {
-        await updateDoc(userRef, {
-          email,
-          displayName,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, profilePath);
-  }
-}
-
-export function subscribeToTransactions(
-  uid: string,
-  onData: (items: TransactionRecord[]) => void,
-  onError: (err: Error) => void
-): Unsubscribe {
-  const txPath = `users/${uid}/transactions`;
-  const q = query(
-    collection(db, 'users', uid, 'transactions'),
-    where('userId', '==', uid),
-    limit(1000)
-  );
-
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: TransactionRecord[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          userId: String(data.userId ?? uid),
-          description: String(data.description ?? ''),
-          amount: Number(data.amount ?? 0),
-          paymentMethod: data.paymentMethod as PaymentMethod,
-          type: data.type as TransactionType,
-          dateKey: String(data.dateKey ?? ''),
-          createdAt: timestampToIso(data.createdAt),
-        };
-      });
-      items.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, txPath);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error('Erro ao sincronizar lançamentos.'));
-      }
-    }
-  );
-}
-
-export function subscribeToSavedDescriptions(
-  uid: string,
-  onData: (items: SavedDescriptionRecord[]) => void,
-  onError: (err: Error) => void
-): Unsubscribe {
-  const descPath = `users/${uid}/descriptions`;
-  const q = query(
-    collection(db, 'users', uid, 'descriptions'),
-    where('userId', '==', uid),
-    limit(500)
-  );
-
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: SavedDescriptionRecord[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          userId: String(data.userId ?? uid),
-          text: String(data.text ?? ''),
-          lastUsedAt: timestampToIso(data.lastUsedAt),
-          usageCount: Number(data.usageCount ?? 1),
-        };
-      });
-      items.sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, descPath);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error('Erro ao sincronizar descrições.'));
-      }
-    }
-  );
-}
-
-export async function createTransactionApi(
+export async function createCloudTransaction(
+  accessToken: string,
   uid: string,
   payload: {
     description: string;
@@ -222,9 +205,13 @@ export async function createTransactionApi(
     paymentMethod: PaymentMethod;
     type: TransactionType;
   }
-): Promise<void> {
+): Promise<{
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+}> {
   const cleanDescription = payload.description.trim().slice(0, 120);
   const roundedAmount = Math.round(payload.amount * 100) / 100;
+  const createdAt = new Date().toISOString();
   const dateKey = getLocalDateKey(new Date());
 
   if (!cleanDescription) {
@@ -234,68 +221,85 @@ export async function createTransactionApi(
     throw new Error('Valor inválido.');
   }
 
-  const txId = crypto.randomUUID();
-  const txPath = `users/${uid}/transactions/${txId}`;
+  const { fileId, data } = await readDriveDataFile(accessToken);
 
-  try {
-    await setDoc(doc(db, 'users', uid, 'transactions', txId), {
+  const newTx: TransactionRecord = {
+    id: generateId(),
+    userId: uid,
+    description: cleanDescription,
+    amount: roundedAmount,
+    paymentMethod: payload.paymentMethod,
+    type: payload.type,
+    dateKey,
+    createdAt,
+  };
+
+  const nextTransactions = [newTx, ...data.transactions];
+  const nextDescriptions = [...data.savedDescriptions];
+  const existingIdx = nextDescriptions.findIndex(
+    (item) => item.text.trim().toLowerCase() === cleanDescription.toLowerCase()
+  );
+
+  if (existingIdx >= 0) {
+    nextDescriptions[existingIdx] = {
+      ...nextDescriptions[existingIdx],
+      text: cleanDescription,
+      lastUsedAt: createdAt,
+      usageCount: nextDescriptions[existingIdx].usageCount + 1,
+    };
+  } else {
+    nextDescriptions.unshift({
+      id: generateId(),
       userId: uid,
-      description: cleanDescription,
-      amount: roundedAmount,
-      paymentMethod: payload.paymentMethod,
-      type: payload.type,
-      dateKey,
-      createdAt: serverTimestamp(),
+      text: cleanDescription,
+      lastUsedAt: createdAt,
+      usageCount: 1,
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, txPath);
   }
 
-  const descId = makeDescriptionId(cleanDescription);
-  const descPath = `users/${uid}/descriptions/${descId}`;
-  const descRef = doc(db, 'users', uid, 'descriptions', descId);
+  const nextFile: DriveFinanceFile = {
+    version: 1,
+    updatedAt: createdAt,
+    transactions: nextTransactions,
+    savedDescriptions: nextDescriptions,
+  };
 
-  let existingSnap;
-  try {
-    existingSnap = await getDoc(descRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, descPath);
-  }
-
-  try {
-    if (!existingSnap.exists()) {
-      await setDoc(descRef, {
-        userId: uid,
-        text: cleanDescription,
-        lastUsedAt: serverTimestamp(),
-        usageCount: 1,
-      });
-    } else {
-      const currentCount = Math.trunc(Number(existingSnap.data().usageCount ?? 1));
-      await updateDoc(descRef, {
-        lastUsedAt: serverTimestamp(),
-        usageCount: currentCount + 1,
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, descPath);
-  }
+  await writeDriveDataFile(accessToken, fileId, nextFile);
+  return sortRecords(nextFile);
 }
 
-export async function deleteTransactionApi(uid: string, id: string): Promise<void> {
-  const txPath = `users/${uid}/transactions/${id}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'transactions', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, txPath);
-  }
+export async function deleteCloudTransaction(
+  accessToken: string,
+  id: string
+): Promise<{
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+}> {
+  const { fileId, data } = await readDriveDataFile(accessToken);
+  const nextFile: DriveFinanceFile = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    transactions: data.transactions.filter((tx) => tx.id !== id),
+    savedDescriptions: data.savedDescriptions,
+  };
+  await writeDriveDataFile(accessToken, fileId, nextFile);
+  return sortRecords(nextFile);
 }
 
-export async function deleteSavedDescriptionApi(uid: string, id: string): Promise<void> {
-  const descPath = `users/${uid}/descriptions/${id}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'descriptions', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, descPath);
-  }
+export async function deleteCloudSavedDescription(
+  accessToken: string,
+  id: string
+): Promise<{
+  transactions: TransactionRecord[];
+  savedDescriptions: SavedDescriptionRecord[];
+}> {
+  const { fileId, data } = await readDriveDataFile(accessToken);
+  const nextFile: DriveFinanceFile = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    transactions: data.transactions,
+    savedDescriptions: data.savedDescriptions.filter((desc) => desc.id !== id),
+  };
+  await writeDriveDataFile(accessToken, fileId, nextFile);
+  return sortRecords(nextFile);
 }

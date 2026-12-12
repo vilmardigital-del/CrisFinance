@@ -9,14 +9,17 @@ import {
 } from '../types';
 
 interface LaunchPopupsProps {
-  step: 'payment' | 'type' | null;
+  step: 'payment' | 'type' | 'confirm' | null;
   description: string;
   amount: number;
   selectedPayment: PaymentMethod | null;
+  selectedType: TransactionType | null;
   isSaving: boolean;
   onSelectPayment: (method: PaymentMethod) => void;
+  onSelectType: (type: TransactionType) => void;
   onBackToPayment: () => void;
-  onSelectTypeAndSave: (type: TransactionType) => void;
+  onBackToType: () => void;
+  onConfirmSave: () => void;
   onClose: () => void;
 }
 
@@ -25,10 +28,13 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
   description,
   amount,
   selectedPayment,
+  selectedType,
   isSaving,
   onSelectPayment,
+  onSelectType,
   onBackToPayment,
-  onSelectTypeAndSave,
+  onBackToType,
+  onConfirmSave,
   onClose,
 }) => {
   useEffect(() => {
@@ -44,6 +50,13 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
 
   if (!step) return null;
 
+  const titleText =
+    step === 'payment'
+      ? 'Forma de pagamento'
+      : step === 'type'
+        ? 'Entrada ou Saída?'
+        : 'Confirmar atualização no Google Drive';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[2px] p-4"
@@ -55,11 +68,19 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div className="min-w-0">
             <h2 id="popup-title" className="text-base font-semibold text-slate-900">
-              {step === 'payment' ? 'Forma de pagamento' : 'Entrada ou Saída?'}
+              {titleText}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 truncate">
-              {description} · <span className="font-mono tabular-nums font-medium text-slate-800">{formatCurrency(amount)}</span>
-              {step === 'type' && selectedPayment ? ` · ${PAYMENT_METHOD_LABELS[selectedPayment]}` : ''}
+              {description} ·{' '}
+              <span className="font-mono tabular-nums font-medium text-slate-800">
+                {formatCurrency(amount)}
+              </span>
+              {(step === 'type' || step === 'confirm') && selectedPayment
+                ? ` · ${PAYMENT_METHOD_LABELS[selectedPayment]}`
+                : ''}
+              {step === 'confirm' && selectedType
+                ? ` · ${selectedType === 'entrada' ? 'Entrada' : 'Saída'}`
+                : ''}
             </p>
           </div>
           <button
@@ -104,7 +125,7 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => onSelectTypeAndSave('entrada')}
+                onClick={() => onSelectType('entrada')}
                 className="min-h-[72px] px-4 py-4 rounded-lg border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-emerald-800 font-semibold text-base transition-colors duration-150 flex flex-col items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <ArrowDownLeft className="w-5 h-5" />
@@ -114,7 +135,7 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => onSelectTypeAndSave('saida')}
+                onClick={() => onSelectType('saida')}
                 className="min-h-[72px] px-4 py-4 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-600 hover:text-white hover:border-rose-600 text-rose-800 font-semibold text-base transition-colors duration-150 flex flex-col items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <ArrowUpRight className="w-5 h-5" />
@@ -139,6 +160,72 @@ export const LaunchPopups: React.FC<LaunchPopupsProps> = ({
               >
                 Cancelar
               </button>
+            </div>
+          </div>
+        )}
+
+        {step === 'confirm' && selectedPayment && selectedType && (
+          <div className="p-6 space-y-5">
+            <p className="text-sm text-slate-700 leading-relaxed">
+              Deseja atualizar os dados salvos no seu <strong>Google Drive</strong> adicionando este lançamento?
+            </p>
+
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5 text-sm">
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500">Descrição</span>
+                <span className="font-medium text-slate-900 text-right">{description}</span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500">Valor</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  {formatCurrency(amount)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500">Pagamento</span>
+                <span className="font-medium text-slate-900">
+                  {PAYMENT_METHOD_LABELS[selectedPayment]}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-slate-500">Tipo</span>
+                <span
+                  className={`font-semibold ${
+                    selectedType === 'entrada' ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {selectedType === 'entrada' ? 'Entrada' : 'Saída'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={onBackToType}
+                className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Voltar
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={onClose}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={onConfirmSave}
+                  className="min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isSaving ? 'Salvando...' : 'Confirmar e salvar'}
+                </button>
+              </div>
             </div>
           </div>
         )}
