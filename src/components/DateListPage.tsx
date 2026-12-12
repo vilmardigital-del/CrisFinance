@@ -5,7 +5,6 @@ import {
   formatAutoDateNow,
   formatCurrency,
   formatDateKeyPtBr,
-  formatDateKeyWithWeekday,
   formatTimeFromTimestamp,
   LayoutMode,
   PAYMENT_METHOD_LABELS,
@@ -17,13 +16,6 @@ interface DateListPageProps {
   loading: boolean;
   layoutMode?: LayoutMode;
   onDeleteTransaction: (id: string) => Promise<void>;
-}
-
-interface DateGroup {
-  dateKey: string;
-  items: TransactionRecord[];
-  totalEntradas: number;
-  totalSaidas: number;
 }
 
 export const DateListPage: React.FC<DateListPageProps> = ({
@@ -65,29 +57,6 @@ export const DateListPage: React.FC<DateListPageProps> = ({
         return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
       });
   }, [transactions, searchQuery, startDate, endDate]);
-
-  const groupedByDate = useMemo<DateGroup[]>(() => {
-    const groupsMap = new Map<string, DateGroup>();
-    for (const tx of filteredTransactions) {
-      const existing = groupsMap.get(tx.dateKey);
-      if (existing) {
-        existing.items.push(tx);
-        if (tx.type === 'entrada') existing.totalEntradas += tx.amount;
-        else existing.totalSaidas += tx.amount;
-      } else {
-        groupsMap.set(tx.dateKey, {
-          dateKey: tx.dateKey,
-          items: [tx],
-          totalEntradas: tx.type === 'entrada' ? tx.amount : 0,
-          totalSaidas: tx.type === 'saida' ? tx.amount : 0,
-        });
-      }
-    }
-
-    return Array.from(groupsMap.values()).sort((a, b) =>
-      b.dateKey.localeCompare(a.dateKey)
-    );
-  }, [filteredTransactions]);
 
   const reportSummary = useMemo(() => {
     let totalEntradas = 0;
@@ -315,196 +284,187 @@ export const DateListPage: React.FC<DateListPageProps> = ({
           <div className="h-10 bg-slate-100 rounded animate-pulse" />
           <div className="h-10 bg-slate-100 rounded animate-pulse" />
         </div>
-      ) : groupedByDate.length === 0 ? (
+      ) : filteredTransactions.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl px-6 py-14 text-center text-sm text-slate-500">
           Nenhum lançamento encontrado.
         </div>
       ) : (
-        <div className="space-y-5">
-          {groupedByDate.map((group) => {
-            const dailyBalance = group.totalEntradas - group.totalSaidas;
-            return (
-              <section
-                key={group.dateKey}
-                className="bg-white border border-slate-200 rounded-xl overflow-hidden"
-              >
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div
+            className={`${
+              isMobile ? 'px-4 py-3' : 'px-6 py-3.5'
+            } bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2`}
+          >
+            <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums">
+              <span className="text-emerald-700">
+                Entradas: {formatCurrency(reportSummary.totalEntradas)}
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-rose-700">
+                Saídas: {formatCurrency(reportSummary.totalSaidas)}
+              </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="font-semibold text-slate-900">
+                Saldo: {formatCurrency(reportSummary.balance)}
+              </span>
+            </div>
+          </div>
+
+          {isMobile ? (
+            <div className="divide-y divide-slate-100">
+              {filteredTransactions.map((tx) => (
                 <div
-                  className={`${
-                    isMobile ? 'px-4 py-3' : 'px-6 py-3.5'
-                  } bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5`}
+                  key={tx.id}
+                  className="px-4 py-3 flex items-center justify-between gap-3"
                 >
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    {formatDateKeyWithWeekday(group.dateKey)}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums">
-                    <span className="text-emerald-700">
-                      Entradas: {formatCurrency(group.totalEntradas)}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 truncate">
+                      {tx.description}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+                      <span className="font-mono tabular-nums">
+                        {formatDateKeyPtBr(tx.dateKey)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {formatTimeFromTimestamp(tx.createdAt)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{PAYMENT_METHOD_LABELS[tx.paymentMethod]}</span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`text-sm font-semibold font-mono tabular-nums ${
+                        tx.type === 'entrada' ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {tx.type === 'entrada' ? '+' : '-'}{' '}
+                      {formatCurrency(tx.amount)}
                     </span>
-                    <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span className="text-rose-700">
-                      Saídas: {formatCurrency(group.totalSaidas)}
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span className="font-semibold text-slate-900">
-                      Saldo: {formatCurrency(dailyBalance)}
-                    </span>
+                    {confirmDeleteId === tx.id ? (
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onDeleteTransaction(tx.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="text-xs font-semibold text-rose-700 cursor-pointer"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="text-xs text-slate-500 cursor-pointer"
+                        >
+                          Não
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Excluir ${tx.description}`}
+                        onClick={() => setConfirmDeleteId(tx.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                {isMobile ? (
-                  <div className="divide-y divide-slate-100">
-                    {group.items.map((tx) => (
-                      <div
-                        key={tx.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3"
+              ))}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 px-6">Data / Hora</th>
+                    <th className="py-2.5 px-4">Descrição</th>
+                    <th className="py-2.5 px-4">Pagamento</th>
+                    <th className="py-2.5 px-4">Tipo</th>
+                    <th className="py-2.5 px-4 text-right">Valor</th>
+                    <th className="py-2.5 px-6 text-right w-28">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredTransactions.map((tx) => (
+                    <tr
+                      key={tx.id}
+                      className="hover:bg-slate-50/70 transition-colors"
+                    >
+                      <td className="py-3 px-6 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
+                        {formatDateKeyPtBr(tx.dateKey)} · {formatTimeFromTimestamp(tx.createdAt)}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        {tx.description}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                        {PAYMENT_METHOD_LABELS[tx.paymentMethod]}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`text-xs font-semibold ${
+                            tx.type === 'entrada'
+                              ? 'text-emerald-700'
+                              : 'text-rose-700'
+                          }`}
+                        >
+                          {tx.type === 'entrada' ? 'Entrada' : 'Saída'}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                          tx.type === 'entrada'
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {tx.description}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
-                            <span className="font-mono tabular-nums">
-                              {formatTimeFromTimestamp(tx.createdAt)}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{PAYMENT_METHOD_LABELS[tx.paymentMethod]}</span>
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <span
-                            className={`text-sm font-semibold font-mono tabular-nums ${
-                              tx.type === 'entrada' ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
-                          >
-                            {tx.type === 'entrada' ? '+' : '-'}{' '}
-                            {formatCurrency(tx.amount)}
-                          </span>
-                          {confirmDeleteId === tx.id ? (
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onDeleteTransaction(tx.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="text-xs font-semibold text-rose-700 cursor-pointer"
-                              >
-                                Confirmar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="text-xs text-slate-500 cursor-pointer"
-                              >
-                                Não
-                              </button>
-                            </div>
-                          ) : (
+                        {tx.type === 'entrada' ? '+' : '-'}{' '}
+                        {formatCurrency(tx.amount)}
+                      </td>
+                      <td className="py-3 px-6 text-right whitespace-nowrap">
+                        {confirmDeleteId === tx.id ? (
+                          <div className="inline-flex items-center gap-2">
                             <button
                               type="button"
-                              aria-label={`Excluir ${tx.description}`}
-                              onClick={() => setConfirmDeleteId(tx.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
+                              onClick={() => {
+                                void onDeleteTransaction(tx.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              Confirmar
                             </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
-                          <th className="py-2.5 px-6 w-24">Hora</th>
-                          <th className="py-2.5 px-4">Descrição</th>
-                          <th className="py-2.5 px-4">Pagamento</th>
-                          <th className="py-2.5 px-4">Tipo</th>
-                          <th className="py-2.5 px-4 text-right">Valor</th>
-                          <th className="py-2.5 px-6 text-right w-28">Ação</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-sm">
-                        {group.items.map((tx) => (
-                          <tr
-                            key={tx.id}
-                            className="hover:bg-slate-50/70 transition-colors"
-                          >
-                            <td className="py-3 px-6 font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
-                              {formatTimeFromTimestamp(tx.createdAt)}
-                            </td>
-                            <td className="py-3 px-4 font-medium text-slate-900">
-                              {tx.description}
-                            </td>
-                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                              {PAYMENT_METHOD_LABELS[tx.paymentMethod]}
-                            </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <span
-                                className={`text-xs font-semibold ${
-                                  tx.type === 'entrada'
-                                    ? 'text-emerald-700'
-                                    : 'text-rose-700'
-                                }`}
-                              >
-                                {tx.type === 'entrada' ? 'Entrada' : 'Saída'}
-                              </span>
-                            </td>
-                            <td
-                              className={`py-3 px-4 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                                tx.type === 'entrada'
-                                  ? 'text-emerald-700'
-                                  : 'text-rose-700'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
                             >
-                              {tx.type === 'entrada' ? '+' : '-'}{' '}
-                              {formatCurrency(tx.amount)}
-                            </td>
-                            <td className="py-3 px-6 text-right whitespace-nowrap">
-                              {confirmDeleteId === tx.id ? (
-                                <div className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void onDeleteTransaction(tx.id);
-                                      setConfirmDeleteId(null);
-                                    }}
-                                    className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
-                                  >
-                                    Confirmar
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
-                                  >
-                                    Não
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  aria-label={`Excluir ${tx.description}`}
-                                  onClick={() => setConfirmDeleteId(tx.id)}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </div>
+                              Não
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Excluir ${tx.description}`}
+                            onClick={() => setConfirmDeleteId(tx.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
       </div>
 
